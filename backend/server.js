@@ -10,7 +10,7 @@ app.use(express.json());
 
 const JWT_SECRET = "social_network_secret_key_2024_nosql_project";
 
-// MongoDB Connection
+
 mongoose.connect(
   "mongodb+srv://davidaliev664_db_user:R9so1TgA2NgeS6LC@unisocialnetwork.uhbajsl.mongodb.net/?retryWrites=true&w=majority&appName=UniSocialNetwork",
   {
@@ -19,9 +19,12 @@ mongoose.connect(
   }
 );
 
+const cacheRepo = require("./DAL/redis/repositories/cacheRepository");
+
 // Імпорт сервісів BLL
 const UserService = require("./BLL/userService");
 const FriendshipService = require("./BLL/friendshipService");
+const PostService = require("./BLL/postService");
 
 const reactionSchema = new mongoose.Schema(
   {
@@ -65,6 +68,7 @@ const Comment = mongoose.model("Comment", commentSchema);
 
 const userService = new UserService(User);
 const friendshipService = new FriendshipService(User);
+const postService = new PostService(Post, Comment);
 
 // Middleware для перевірки токену
 const authMiddleware = async (req, res, next) => {
@@ -225,11 +229,8 @@ app.delete("/api/users/:id/friend", authMiddleware, async (req, res) => {
 // Get stream (all posts)
 app.get("/api/posts/stream", authMiddleware, async (req, res) => {
   try {
-    const posts = await Post.find()
-      .sort({ createdAt: -1 })
-      .populate("author", "firstName lastName email")
-      .populate("reactions.user", "firstName lastName");
-
+    const page = parseInt(req.query.page) || 1;
+    const posts = await postService.getStream(page, 20);
     res.json(posts);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -239,11 +240,7 @@ app.get("/api/posts/stream", authMiddleware, async (req, res) => {
 // Get user posts
 app.get("/api/posts/user/:userId", authMiddleware, async (req, res) => {
   try {
-    const posts = await Post.find({ author: req.params.userId })
-      .sort({ createdAt: -1 })
-      .populate("author", "firstName lastName email")
-      .populate("reactions.user", "firstName lastName");
-
+    const posts = await postService.getUserPosts(req.params.userId, 20);
     res.json(posts);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -254,14 +251,7 @@ app.get("/api/posts/user/:userId", authMiddleware, async (req, res) => {
 app.post("/api/posts", authMiddleware, async (req, res) => {
   try {
     const { content } = req.body;
-    const post = new Post({
-      author: req.userId,
-      content,
-    });
-
-    await post.save();
-    await post.populate("author", "firstName lastName email");
-
+    const post = await postService.createPost(req.userId, content);
     res.json(post);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -272,24 +262,7 @@ app.post("/api/posts", authMiddleware, async (req, res) => {
 app.post("/api/posts/:id/react", authMiddleware, async (req, res) => {
   try {
     const { type } = req.body;
-    const post = await Post.findById(req.params.id);
-
-    if (!post) return res.status(404).json({ error: "Post not found" });
-
-    const existingReaction = post.reactions.find(
-      (r) => r.user.toString() === req.userId
-    );
-
-    if (existingReaction) {
-      existingReaction.type = type;
-    } else {
-      post.reactions.push({ user: req.userId, type });
-    }
-
-    await post.save();
-    await post.populate("author", "firstName lastName email");
-    await post.populate("reactions.user", "firstName lastName");
-
+    const post = await postService.addReaction(req.params.id, req.userId, type);
     res.json(post);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -299,18 +272,7 @@ app.post("/api/posts/:id/react", authMiddleware, async (req, res) => {
 // Remove reaction from post
 app.delete("/api/posts/:id/react", authMiddleware, async (req, res) => {
   try {
-    const post = await Post.findById(req.params.id);
-
-    if (!post) return res.status(404).json({ error: "Post not found" });
-
-    post.reactions = post.reactions.filter(
-      (r) => r.user.toString() !== req.userId
-    );
-
-    await post.save();
-    await post.populate("author", "firstName lastName email");
-    await post.populate("reactions.user", "firstName lastName");
-
+    const post = await postService.removeReaction(req.params.id, req.userId);
     res.json(post);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -453,6 +415,35 @@ app.get("/api/friends/recommendations", authMiddleware, async (req, res) => {
       req.userId
     );
     res.json(recommendations);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/cache/stats", authMiddleware, async (req, res) => {
+  try {
+    const stats = await cacheRepo.getStats();
+    res.json(stats);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Очистити весь кеш (тільки для розробки!)
+app.delete("/api/cache/clear", authMiddleware, async (req, res) => {
+  try {
+    await cacheRepo.flushAll();
+    res.json({ message: "All cache cleared" });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Видалити конкретний ключ
+app.delete("/api/cache/:key", authMiddleware, async (req, res) => {
+  try {
+    await cacheRepo.del(req.params.key);
+    res.json({ message: `Cache key ${req.params.key} deleted` });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
