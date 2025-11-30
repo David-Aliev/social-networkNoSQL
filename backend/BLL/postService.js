@@ -190,6 +190,113 @@ class PostService {
       console.error("Error invalidating post caches:", error);
     }
   }
+
+  async editPost(postId, userId, newContent) {
+    const editHistoryRepo = require("../dal/dynamodb/repositories/editHistoryRepository");
+
+    try {
+      const post = await this.Post.findById(postId);
+      if (!post) {
+        throw new Error("Post not found");
+      }
+
+      if (post.author.toString() !== userId) {
+        throw new Error("Not authorized to edit this post");
+      }
+
+      post.content = newContent;
+      post.lastModifiedDateTime = new Date();
+      post.editCount = (post.editCount || 0) + 1;
+      post.isEdited = true;
+
+      await post.save();
+
+      await editHistoryRepo.saveEdit(postId, "post", newContent, userId);
+
+      await this.invalidatePostCaches(userId);
+
+      console.log(`Post edited: ${postId}`);
+      return post;
+    } catch (error) {
+      console.error("Error editing post:", error);
+      throw error;
+    }
+  }
+
+  async getPostEditHistory(postId) {
+    const editHistoryRepo = require("../dal/dynamodb/repositories/editHistoryRepository");
+
+    try {
+      const history = await editHistoryRepo.getEditHistory(postId);
+      return history;
+    } catch (error) {
+      console.error("Error getting post edit history:", error);
+      return [];
+    }
+  }
+
+  async editComment(commentId, userId, newContent) {
+    const editHistoryRepo = require("../dal/dynamodb/repositories/editHistoryRepository");
+
+    try {
+      const comment = await this.Comment.findById(commentId);
+      if (!comment) {
+        throw new Error("Comment not found");
+      }
+
+      if (comment.author.toString() !== userId) {
+        throw new Error("Not authorized to edit this comment");
+      }
+
+      comment.content = newContent;
+      comment.lastModifiedDateTime = new Date();
+      comment.editCount = (comment.editCount || 0) + 1;
+      comment.isEdited = true;
+
+      await comment.save();
+
+      await editHistoryRepo.saveEdit(commentId, "comment", newContent, userId);
+
+      const post = await this.Post.findById(comment.post);
+      if (post) {
+        await this.invalidatePostCaches(post.author.toString());
+      }
+
+      console.log(`Comment edited: ${commentId}`);
+      return comment;
+    } catch (error) {
+      console.error("Error editing comment:", error);
+      throw error;
+    }
+  }
+
+  async getCommentEditHistory(commentId) {
+    const editHistoryRepo = require("../dal/dynamodb/repositories/editHistoryRepository");
+
+    try {
+      const history = await editHistoryRepo.getEditHistory(commentId);
+      return history;
+    } catch (error) {
+      console.error("Error getting comment edit history:", error);
+      return [];
+    }
+  }
+
+  async getCommentsSorted(postId, sortOrder = "asc") {
+    try {
+      const sort = sortOrder === "desc" ? -1 : 1;
+
+      const comments = await this.Comment.find({ post: postId })
+        .sort({ lastModifiedDateTime: sort, createdAt: sort })
+        .populate("author", "firstName lastName email")
+        .populate("reactions.user", "firstName lastName");
+
+      return comments;
+    } catch (error) {
+      console.error("Error getting sorted comments:", error);
+      throw error;
+    }
+  }
 }
 
 module.exports = PostService;

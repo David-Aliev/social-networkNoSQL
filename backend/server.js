@@ -10,7 +10,6 @@ app.use(express.json());
 
 const JWT_SECRET = "social_network_secret_key_2024_nosql_project";
 
-
 mongoose.connect(
   "mongodb+srv://davidaliev664_db_user:R9so1TgA2NgeS6LC@unisocialnetwork.uhbajsl.mongodb.net/?retryWrites=true&w=majority&appName=UniSocialNetwork",
   {
@@ -51,6 +50,9 @@ const postSchema = new mongoose.Schema({
   content: String,
   reactions: [reactionSchema],
   createdAt: { type: Date, default: Date.now },
+  lastModifiedDateTime: { type: Date },
+  editCount: { type: Number, default: 0 },
+  isEdited: { type: Boolean, default: false },
 });
 
 // Comment Schema
@@ -60,6 +62,9 @@ const commentSchema = new mongoose.Schema({
   content: String,
   reactions: [reactionSchema],
   createdAt: { type: Date, default: Date.now },
+  lastModifiedDateTime: { type: Date },
+  editCount: { type: Number, default: 0 },
+  isEdited: { type: Boolean, default: false },
 });
 
 const User = mongoose.model("User", userSchema);
@@ -444,6 +449,61 @@ app.delete("/api/cache/:key", authMiddleware, async (req, res) => {
   try {
     await cacheRepo.del(req.params.key);
     res.json({ message: `Cache key ${req.params.key} deleted` });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put("/api/posts/:id", authMiddleware, async (req, res) => {
+  try {
+    const { content } = req.body;
+    const post = await postService.editPost(req.params.id, req.userId, content);
+    res.json(post);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/posts/:id/history", authMiddleware, async (req, res) => {
+  try {
+    const history = await postService.getPostEditHistory(req.params.id);
+    res.json(history);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put("/api/comments/:id", authMiddleware, async (req, res) => {
+  try {
+    const { content } = req.body;
+    const comment = await postService.editComment(
+      req.params.id,
+      req.userId,
+      content
+    );
+    res.json(comment);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/comments/:id/history", authMiddleware, async (req, res) => {
+  try {
+    const history = await postService.getCommentEditHistory(req.params.id);
+    res.json(history);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/posts/:id/comments/sorted", authMiddleware, async (req, res) => {
+  try {
+    const sortOrder = req.query.order || "asc";
+    const comments = await postService.getCommentsSorted(
+      req.params.id,
+      sortOrder
+    );
+    res.json(comments);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
